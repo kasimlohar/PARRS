@@ -23,7 +23,6 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSubjects, createSubject } from "@/lib/api";
-import { mockFetchSubjects, mockCreateSubject } from "@/lib/mock-data";
 import type { Subject } from "@/types";
 
 export default function SubjectsPage() {
@@ -41,9 +40,6 @@ export default function SubjectsPage() {
     setLoading(true);
     fetchSubjects()
       .then((res) => setSubjects(res.data))
-      .catch(() => {
-        return mockFetchSubjects().then((res) => setSubjects(res.data));
-      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
@@ -58,12 +54,7 @@ export default function SubjectsPage() {
 
     try {
       const payload = { name: newName.trim(), semester: parseInt(newSemester, 10) };
-      try {
-        await createSubject(payload);
-      } catch {
-        // Backend unavailable — use mock
-        await mockCreateSubject(payload);
-      }
+      await createSubject(payload);
       setNewName("");
       setNewSemester("1");
       setDialogOpen(false);

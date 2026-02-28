@@ -6,20 +6,42 @@ import type {
   Document,
   PaginatedResponse,
 } from "@/types";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_API_URL ?? "";
+
+/**
+ * Get the current Supabase access token (JWT) for API authorization.
+ */
+async function getToken(): Promise<string | null> {
+  try {
+    const sb = getSupabaseBrowserClient();
+    const { data } = await sb.auth.getSession();
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
 
 async function request<T>(
   endpoint: string,
   options?: RequestInit
 ): Promise<T> {
   const url = `${BACKEND_URL}${endpoint}`;
+  const token = await getToken();
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options?.headers as Record<string, string>),
+  };
+
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
   const res = await fetch(url, {
-    headers: {
-      "Content-Type": "application/json",
-      ...options?.headers,
-    },
     ...options,
+    headers,
   });
 
   if (!res.ok) {
@@ -75,9 +97,16 @@ export async function uploadDocument(
   formData.append("file", file);
   formData.append("subjectId", subjectId);
 
+  const token = await getToken();
+
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${BACKEND_URL}/api/documents/upload`);
+
+    // Set auth header
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
 
     xhr.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable && onProgress) {

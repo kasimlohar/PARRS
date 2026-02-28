@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSubjects, uploadDocument } from "@/lib/api";
-import { mockFetchSubjects, mockUploadDocument } from "@/lib/mock-data";
 import type { Subject, UploadProgress } from "@/types";
 
 export default function UploadPage() {
@@ -26,10 +25,6 @@ export default function UploadPage() {
   useEffect(() => {
     fetchSubjects()
       .then((res) => setSubjects(res.data))
-      .catch(() => {
-        // Backend unavailable — fall back to mock subjects
-        return mockFetchSubjects().then((res) => setSubjects(res.data));
-      })
       .catch(() => setSubjects([]))
       .finally(() => setLoadingSubjects(false));
   }, []);
@@ -65,12 +60,7 @@ export default function UploadPage() {
           updatedFiles[i] = { ...updatedFiles[i], progress };
           setFiles([...updatedFiles]);
         };
-        try {
-          await uploadDocument(updatedFiles[i].file, selectedSubject, progressCb);
-        } catch {
-          // Backend unavailable — use mock upload
-          await mockUploadDocument(updatedFiles[i].file, selectedSubject, progressCb);
-        }
+        await uploadDocument(updatedFiles[i].file, selectedSubject, progressCb);
         updatedFiles[i] = { ...updatedFiles[i], status: "complete", progress: 100 };
       } catch (err) {
         updatedFiles[i] = {

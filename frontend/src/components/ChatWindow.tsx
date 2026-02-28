@@ -1,11 +1,13 @@
 ﻿"use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useMemo } from "react";
 import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
 import { MessageBubble } from "@/components/MessageBubble";
 import { ChatInput } from "@/components/ChatInput";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageSquare } from "lucide-react";
+import { useAuth } from "@/components/AuthProvider";
 import type { AnswerMode, Citation } from "@/types";
 
 /**
@@ -44,8 +46,22 @@ function parseCitations(content: string): {
 
 export function ChatWindow() {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { getAccessToken } = useAuth();
 
-  const { messages, status, sendMessage, error } = useChat();
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport({
+        api: "/api/chat",
+        headers: (): Record<string, string> => {
+          const token = getAccessToken();
+          if (token) return { Authorization: `Bearer ${token}` };
+          return {};
+        },
+      }),
+    [getAccessToken]
+  );
+
+  const { messages, status, sendMessage, error } = useChat({ transport });
 
   const isLoading = status === "streaming" || status === "submitted";
 

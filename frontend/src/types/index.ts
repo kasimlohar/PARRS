@@ -46,11 +46,13 @@ export interface Document {
   id: string;
   name: string;
   subjectId: string;
-  size: number;
-  pages: number;
+  filePath: string;
+  sizeBytes: number;
+  pageCount: number | null;
   chunksIndexed: number;
   uploadedAt: string;
   status: "processing" | "indexed" | "failed";
+  errorMessage?: string | null;
 }
 
 export interface UploadProgress {

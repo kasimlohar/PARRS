@@ -12,7 +12,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchDashboardStats } from "@/lib/api";
-import { mockFetchDashboardStats } from "@/lib/mock-data";
 import type { DashboardStats, RecentQuery } from "@/types";
 
 export default function DashboardPage() {
@@ -23,10 +22,6 @@ export default function DashboardPage() {
   useEffect(() => {
     fetchDashboardStats()
       .then((res) => setStats(res.data))
-      .catch(() => {
-        // Backend unavailable — fall back to mock data
-        return mockFetchDashboardStats().then((res) => setStats(res.data));
-      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);

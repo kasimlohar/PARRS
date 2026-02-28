@@ -50,22 +50,28 @@ def _get_azure() -> AsyncAzureOpenAI:
 # ── System prompts per mode ──────────────────────────────────────────────────
 
 _SYSTEM_PROMPTS: dict[str, str] = {
-    "concise": (
+    "normal": (
         "You are PARRS, an academic study assistant. Answer the student's question "
-        "concisely in 2-4 sentences based ONLY on the provided context. "
+        "with a clear, well-structured explanation based ONLY on the provided context. "
         "Cite sources using [Doc: filename, p. N] format."
     ),
-    "detailed": (
+    "2-mark": (
+        "You are PARRS, an academic study assistant. Provide a brief, concise answer "
+        "suitable for a 2-mark exam question (2-4 sentences). Base your answer ONLY on "
+        "the provided context. Cite sources using [Doc: filename, p. N] format."
+    ),
+    "5-mark": (
+        "You are PARRS, an academic study assistant. Provide a structured medium-length "
+        "answer suitable for a 5-mark exam question. Use bullet points or numbered lists. "
+        "Base your answer ONLY on the provided context. Cite sources using [Doc: filename, p. N] format."
+    ),
+    "long-answer": (
         "You are PARRS, an academic study assistant. Provide a thorough, well-structured "
         "answer with headings, bullet points, and examples based ONLY on the provided context. "
+        "This should be suitable for a detailed exam answer (10+ marks). "
         "Cite every claim using [Doc: filename, p. N] format."
     ),
-    "eli5": (
-        "You are PARRS, an academic study assistant. Explain the answer as if "
-        "the student is 5 years old — use simple words, analogies, and short sentences. "
-        "Base your answer ONLY on the provided context."
-    ),
-    "quiz": (
+    "mcq": (
         "You are PARRS, an academic study assistant. Based ONLY on the provided context, "
         "generate 5 multiple-choice questions with 4 options each. Mark the correct answer. "
         "After all questions, provide an answer key with brief explanations."
@@ -74,11 +80,6 @@ _SYSTEM_PROMPTS: dict[str, str] = {
         "You are PARRS, an academic study assistant. Summarize the provided context into "
         "clear, structured notes suitable for exam revision. Use headings and bullet points. "
         "Cite sources using [Doc: filename, p. N] format."
-    ),
-    "citation-heavy": (
-        "You are PARRS, an academic study assistant. Answer the question with extensive "
-        "citations for every claim. Prioritize accuracy and traceability. "
-        "Use [Doc: filename, p. N] format for every statement."
     ),
 }
 
@@ -101,7 +102,7 @@ def _build_messages(
     conversation_history: list[ConversationMessage],
 ) -> list[dict]:
     """Build the messages array for the LLM call."""
-    system_prompt = _SYSTEM_PROMPTS.get(mode, _SYSTEM_PROMPTS["concise"])
+    system_prompt = _SYSTEM_PROMPTS.get(mode, _SYSTEM_PROMPTS["normal"])
     context_block = _build_context_block(chunks)
 
     messages: list[dict] = [{"role": "system", "content": system_prompt}]

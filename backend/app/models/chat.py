@@ -16,8 +16,8 @@ class RAGQueryRequest(BaseModel):
     """POST /api/rag-query body — matches frontend `ChatWindow` payload."""
     query: str = Field(..., min_length=1, max_length=2000)
     mode: str = Field(
-        default="concise",
-        description="One of: concise, detailed, eli5, quiz, summary, citation-heavy",
+        default="normal",
+        description="One of: normal, 2-mark, 5-mark, long-answer, mcq, summary",
     )
     subject_id: Optional[str] = Field(default=None, description="Filter retrieval to subject")
     conversation_history: list[ConversationMessage] = Field(
