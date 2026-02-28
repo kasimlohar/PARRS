@@ -91,6 +91,12 @@ export async function POST(req: Request): Promise<Response> {
                 try {
                   const parsed = JSON.parse(data) as Record<string, unknown>;
 
+                  // Handle error event from backend
+                  if (parsed.error && typeof parsed.error === "string") {
+                    writer.write({ type: "error", errorText: parsed.error });
+                    continue;
+                  }
+
                   // Handle citations event from backend
                   if (parsed.citations && Array.isArray(parsed.citations)) {
                     const citationBlock = `\n\n<!-- CITATIONS -->\n${JSON.stringify(parsed.citations)}`;
@@ -110,7 +116,19 @@ export async function POST(req: Request): Promise<Response> {
 
         writer.write({ type: "text-end", id: partId });
       } else {
-        interface BackendJson {
+        // Non-streaming JSON response — backend wraps in ApiResponse { success, data }
+        interface BackendApiResponse {
+          success?: boolean;
+          data?: {
+            answer?: string;
+            citations?: Array<{
+              documentName: string;
+              pageNumber: number;
+              similarityScore: number;
+              chunkPreview?: string;
+            }>;
+          };
+          // Direct fields (fallback if not wrapped)
           answer?: string;
           response?: string;
           content?: string;
@@ -120,17 +138,14 @@ export async function POST(req: Request): Promise<Response> {
             similarityScore: number;
             chunkPreview?: string;
           }>;
-          sources?: Array<{
-            documentName: string;
-            pageNumber: number;
-            similarityScore: number;
-            chunkPreview?: string;
-          }>;
         }
 
-        const json = (await backendResponse.json()) as BackendJson;
-        const answer = json.answer ?? json.response ?? json.content ?? "";
-        const citations = json.citations ?? json.sources ?? [];
+        const json = (await backendResponse.json()) as BackendApiResponse;
+
+        // Unwrap ApiResponse wrapper if present
+        const inner = json.data ?? json;
+        const answer = inner.answer ?? (inner as Record<string, unknown>).response as string ?? (inner as Record<string, unknown>).content as string ?? "";
+        const citations = inner.citations ?? [];
 
         let fullText = answer;
         if (citations.length > 0) {

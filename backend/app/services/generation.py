@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -12,6 +13,7 @@ from google.genai import types
 from groq import AsyncGroq
 
 from app.config import settings
+from app.core.exceptions import LLMError
 from app.models.chat import Citation, ConversationMessage, RAGQueryResponse
 from app.services.retrieval import RetrievedChunk
 
@@ -101,10 +103,18 @@ def _build_messages(
         messages.append({"role": msg.role, "content": msg.content})
 
     # Current user query with injected context
-    user_message = (
-        f"### Retrieved Context:\n\n{context_block}\n\n"
-        f"---\n\n### Question:\n{query}"
-    )
+    if chunks:
+        user_message = (
+            f"### Retrieved Context:\n\n{context_block}\n\n"
+            f"---\n\n### Question:\n{query}"
+        )
+    else:
+        user_message = (
+            f"### Question:\n{query}\n\n"
+            "Note: No relevant context was found in the uploaded study materials. "
+            "Please let the student know that no matching content was found and "
+            "suggest they upload relevant documents or rephrase their question."
+        )
     messages.append({"role": "user", "content": user_message})
 
     return messages
@@ -141,37 +151,18 @@ async def generate_answer(
     messages = _build_messages(query, mode, chunks, history)
     start = time.perf_counter()
 
-    if _provider == "gemini":
-        import asyncio
-        client = _get_gemini()
-        # Convert OpenAI-style messages to Gemini format
-        system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
-        gemini_contents = []
-        for msg in messages[1:]:
-            role = "user" if msg["role"] == "user" else "model"
-            gemini_contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
-        resp = await asyncio.to_thread(
-            client.models.generate_content,
-            model=_model,
-            contents=gemini_contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system_text,
-                temperature=0.3,
-                max_output_tokens=2048,
-            ),
-        )
-        answer = resp.text or ""
-    elif _provider == "groq":
-        client = _get_groq()
-        resp = await client.chat.completions.create(
-            model=_model,
-            messages=messages,  # type: ignore[arg-type]
-            temperature=0.3,
-            max_tokens=2048,
-        )
-        answer = resp.choices[0].message.content or ""
-    else:
-        raise ValueError(f"Unsupported LLM provider: {_provider}")
+    try:
+        if _provider == "gemini":
+            answer = await _generate_gemini(_model, messages)
+        elif _provider == "groq":
+            answer = await _generate_groq(_model, messages)
+        else:
+            raise ValueError(f"Unsupported LLM provider: {_provider}")
+    except LLMError:
+        raise
+    except Exception as exc:
+        logger.error("LLM generation failed (%s/%s): %s", _provider, _model, exc, exc_info=True)
+        raise LLMError(f"Generation failed: {exc}") from exc
 
     latency_ms = int((time.perf_counter() - start) * 1000)
 
@@ -182,6 +173,48 @@ async def generate_answer(
         modelUsed=_model,
         latencyMs=latency_ms,
     )
+
+
+async def _generate_gemini(model: str, messages: list[dict]) -> str:
+    """Run Gemini non-streaming generation in a thread."""
+    client = _get_gemini()
+    system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
+    gemini_contents = _to_gemini_contents(messages)
+
+    resp = await asyncio.to_thread(
+        client.models.generate_content,
+        model=model,
+        contents=gemini_contents,
+        config=types.GenerateContentConfig(
+            system_instruction=system_text,
+            temperature=0.3,
+            max_output_tokens=2048,
+        ),
+    )
+    return resp.text or ""
+
+
+async def _generate_groq(model: str, messages: list[dict]) -> str:
+    """Run Groq non-streaming generation."""
+    client = _get_groq()
+    resp = await client.chat.completions.create(
+        model=model,
+        messages=messages,  # type: ignore[arg-type]
+        temperature=0.3,
+        max_tokens=2048,
+    )
+    return resp.choices[0].message.content or ""
+
+
+def _to_gemini_contents(messages: list[dict]) -> list[types.Content]:
+    """Convert OpenAI-style messages (minus system) to Gemini Content objects."""
+    contents = []
+    for msg in messages[1:]:  # skip system
+        role = "user" if msg["role"] == "user" else "model"
+        contents.append(
+            types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])])
+        )
+    return contents
 
 
 # ── Streaming generation (SSE) ───────────────────────────────────────────────
@@ -204,50 +237,76 @@ async def stream_answer(
 
     messages = _build_messages(query, mode, chunks, history)
 
-    if _provider == "gemini":
-        import asyncio
-        client = _get_gemini()
-        # Convert OpenAI-style messages to Gemini format
-        system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
-        gemini_contents = []
-        for msg in messages[1:]:
-            role = "user" if msg["role"] == "user" else "model"
-            gemini_contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
+    try:
+        if _provider == "gemini":
+            async for sse_line in _stream_gemini(_model, messages):
+                yield sse_line
 
-        # Gemini streaming via sync iterator wrapped with asyncio
-        def _stream_sync():
-            return client.models.generate_content_stream(
-                model=_model,
-                contents=gemini_contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_text,
-                    temperature=0.3,
-                    max_output_tokens=2048,
-                ),
-            )
+        elif _provider == "groq":
+            async for sse_line in _stream_groq(_model, messages):
+                yield sse_line
+        else:
+            raise ValueError(f"Unsupported LLM provider: {_provider}")
 
-        stream_iter = await asyncio.to_thread(_stream_sync)
-        for chunk in stream_iter:
-            if chunk.text:
-                yield f"data: {json.dumps({'token': chunk.text})}\n\n"
-
-    elif _provider == "groq":
-        client = _get_groq()
-        stream = await client.chat.completions.create(
-            model=_model,
-            messages=messages,  # type: ignore[arg-type]
-            temperature=0.3,
-            max_tokens=2048,
-            stream=True,
-        )
-        async for chunk in stream:
-            delta = chunk.choices[0].delta
-            if delta.content:
-                yield f"data: {json.dumps({'token': delta.content})}\n\n"
-    else:
-        raise ValueError(f"Unsupported LLM provider: {_provider}")
+    except LLMError:
+        raise
+    except Exception as exc:
+        logger.error("LLM streaming failed (%s/%s): %s", _provider, _model, exc, exc_info=True)
+        yield f"data: {json.dumps({'error': str(exc)})}\n\n"
 
     # Final event: send citations
     citations = [c.model_dump(by_alias=True) for c in _build_citations(chunks)]
     yield f"data: {json.dumps({'citations': citations})}\n\n"
     yield "data: [DONE]\n\n"
+
+
+async def _stream_gemini(model: str, messages: list[dict]) -> AsyncIterator[str]:
+    """Stream from Gemini, properly offloading blocking iteration to threads."""
+    client = _get_gemini()
+    system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
+    gemini_contents = _to_gemini_contents(messages)
+
+    # Create the sync stream iterator in a thread
+    def _create_stream():
+        return client.models.generate_content_stream(
+            model=model,
+            contents=gemini_contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_text,
+                temperature=0.3,
+                max_output_tokens=2048,
+            ),
+        )
+
+    stream_iter = await asyncio.to_thread(_create_stream)
+
+    # Iterate the sync iterator by offloading each next() call to a thread
+    # to avoid blocking the async event loop
+    def _next_chunk(iterator):
+        try:
+            return next(iterator)
+        except StopIteration:
+            return None
+
+    while True:
+        chunk = await asyncio.to_thread(_next_chunk, stream_iter)
+        if chunk is None:
+            break
+        if chunk.text:
+            yield f"data: {json.dumps({'token': chunk.text})}\n\n"
+
+
+async def _stream_groq(model: str, messages: list[dict]) -> AsyncIterator[str]:
+    """Stream from Groq (native async streaming)."""
+    client = _get_groq()
+    stream = await client.chat.completions.create(
+        model=model,
+        messages=messages,  # type: ignore[arg-type]
+        temperature=0.3,
+        max_tokens=2048,
+        stream=True,
+    )
+    async for chunk in stream:
+        delta = chunk.choices[0].delta
+        if delta.content:
+            yield f"data: {json.dumps({'token': delta.content})}\n\n"

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from app.config import settings
+from app.core.exceptions import RetrievalError
 from app.core.supabase import get_supabase_admin
 from app.services.embeddings import embed_query
 
@@ -48,36 +49,45 @@ async def hybrid_search(
     _top_k = top_k or settings.retrieval_top_k
     _rerank_n = rerank_n or settings.rerank_top_n
 
-    sb = get_supabase_admin()
+    try:
+        sb = get_supabase_admin()
 
-    # ── 1. Vector search ──────────────────────────────────────────────────
-    query_embedding = await embed_query(query)
+        # ── 1. Vector search ──────────────────────────────────────────────
+        query_embedding = await embed_query(query)
 
-    vector_resp = sb.rpc(
-        "match_chunks",
-        {
-            "query_embedding": query_embedding,
-            "filter_user_id": user_id,
-            "filter_subject_id": subject_id,
-            "match_count": _top_k,
-            "match_threshold": settings.similarity_threshold,
-        },
-    ).execute()
+        vector_resp = sb.rpc(
+            "match_chunks",
+            {
+                "query_embedding": query_embedding,
+                "filter_user_id": user_id,
+                "filter_subject_id": subject_id,
+                "match_count": _top_k,
+                "match_threshold": settings.similarity_threshold,
+            },
+        ).execute()
 
-    vector_results: list[dict] = vector_resp.data or []
+        vector_results: list[dict] = vector_resp.data or []
+        logger.info("Vector search returned %d results", len(vector_results))
 
-    # ── 2. BM25 search ───────────────────────────────────────────────────
-    bm25_resp = sb.rpc(
-        "bm25_search",
-        {
-            "query_text": query,
-            "filter_user_id": user_id,
-            "filter_subject_id": subject_id,
-            "match_count": _top_k,
-        },
-    ).execute()
+        # ── 2. BM25 search ───────────────────────────────────────────────
+        bm25_resp = sb.rpc(
+            "bm25_search",
+            {
+                "query_text": query,
+                "filter_user_id": user_id,
+                "filter_subject_id": subject_id,
+                "match_count": _top_k,
+            },
+        ).execute()
 
-    bm25_results: list[dict] = bm25_resp.data or []
+        bm25_results: list[dict] = bm25_resp.data or []
+        logger.info("BM25 search returned %d results", len(bm25_results))
+
+    except RetrievalError:
+        raise
+    except Exception as exc:
+        logger.error("Retrieval failed: %s", exc, exc_info=True)
+        raise RetrievalError(f"Search failed: {exc}") from exc
 
     # ── 3. Reciprocal Rank Fusion (RRF) ──────────────────────────────────
     k = 60  # standard RRF constant
@@ -101,6 +111,7 @@ async def hybrid_search(
     sorted_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)[:_rerank_n]
 
     if not sorted_ids:
+        logger.info("No chunks matched query (empty retrieval)")
         return []
 
     # ── 4. Fetch document names for the final chunks ──────────────────────
@@ -131,4 +142,5 @@ async def hybrid_search(
             )
         )
 
+    logger.info("Hybrid search returned %d chunks after RRF", len(results))
     return results
