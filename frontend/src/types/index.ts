@@ -73,7 +73,13 @@ export interface DashboardStats {
   totalSubjects: number;
   totalDocuments: number;
   totalChunksIndexed: number;
+  totalQueries: number;
+  avgLatencyMs: number;
+  queriesThisWeek: number;
   recentQueries: RecentQuery[];
+  dailyQueryCounts: DailyQueryCount[];
+  modeDistribution: ModeCount[];
+  topSubjects: SubjectQueryCount[];
 }
 
 export interface RecentQuery {
@@ -82,6 +88,22 @@ export interface RecentQuery {
   mode: AnswerMode;
   subjectName: string;
   createdAt: string;
+}
+
+export interface DailyQueryCount {
+  day: string;
+  queryCount: number;
+}
+
+export interface ModeCount {
+  mode: string;
+  count: number;
+}
+
+export interface SubjectQueryCount {
+  subjectId: string;
+  subjectName: string;
+  queryCount: number;
 }
 
 // ─── API ─────────────────────────────────────────────────────────────────────

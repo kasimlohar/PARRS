@@ -7,30 +7,40 @@ from fastapi import APIRouter, Depends
 from app.core.security import AuthUser, get_current_user
 from app.core.supabase import get_supabase_admin
 from app.models.common import ApiResponse
-from app.models.dashboard import DashboardStats, RecentQuery
+from app.models.dashboard import (
+    DashboardStats,
+    DailyQueryCount,
+    ModeCount,
+    RecentQuery,
+    SubjectQueryCount,
+)
+from app.services.analytics import (
+    get_aggregate_stats,
+    get_daily_query_counts,
+    get_mode_distribution,
+    get_top_subjects,
+)
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 
 @router.get("/stats", response_model=ApiResponse[DashboardStats])
 async def get_dashboard_stats(user: AuthUser = Depends(get_current_user)):
-    """Return aggregated stats for the authenticated user."""
+    """Return aggregated stats + analytics for the authenticated user."""
     sb = get_supabase_admin()
     uid = user.id
 
-    # Total subjects
+    # ── Core counts (subjects, documents, chunks) ─────────────────────────
     subjects_resp = sb.table("subjects").select("id", count="exact").eq("user_id", uid).execute()
     total_subjects = subjects_resp.count or 0
 
-    # Total documents
     docs_resp = sb.table("documents").select("id", count="exact").eq("user_id", uid).execute()
     total_documents = docs_resp.count or 0
 
-    # Total chunks indexed
     chunks_resp = sb.table("chunks").select("id", count="exact").eq("user_id", uid).execute()
     total_chunks = chunks_resp.count or 0
 
-    # Recent queries (last 10)
+    # ── Recent queries (last 10) ──────────────────────────────────────────
     queries_resp = (
         sb.table("query_logs")
         .select("id, query_text, mode, subject_id, created_at, subjects(name)")
@@ -51,11 +61,23 @@ async def get_dashboard_stats(user: AuthUser = Depends(get_current_user)):
         for q in (queries_resp.data or [])
     ]
 
+    # ── Analytics (via RPCs — best-effort) ────────────────────────────────
+    agg = await get_aggregate_stats(uid)
+    daily_raw = await get_daily_query_counts(uid, days=14)
+    mode_raw = await get_mode_distribution(uid)
+    subjects_raw = await get_top_subjects(uid, limit=5)
+
     stats = DashboardStats(
         totalSubjects=total_subjects,
         totalDocuments=total_documents,
         totalChunksIndexed=total_chunks,
+        totalQueries=agg["total_queries"],
+        avgLatencyMs=agg["avg_latency_ms"],
+        queriesThisWeek=agg["queries_this_week"],
         recentQueries=recent_queries,
+        dailyQueryCounts=[DailyQueryCount(**d) for d in daily_raw],
+        modeDistribution=[ModeCount(**m) for m in mode_raw],
+        topSubjects=[SubjectQueryCount(**s) for s in subjects_raw],
     )
 
     return ApiResponse(success=True, data=stats)
