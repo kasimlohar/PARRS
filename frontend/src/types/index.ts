@@ -40,6 +40,11 @@ export interface CreateSubjectPayload {
   semester: number;
 }
 
+export interface UpdateSubjectPayload {
+  name?: string;
+  semester?: number;
+}
+
 // ─── Documents ───────────────────────────────────────────────────────────────
 
 export interface Document {
@@ -87,10 +92,4 @@ export interface ApiResponse<T> {
   message?: string;
 }
 
-export interface PaginatedResponse<T> {
-  data: T[];
-  total: number;
-  page: number;
-  pageSize: number;
-  hasMore: boolean;
-}
+

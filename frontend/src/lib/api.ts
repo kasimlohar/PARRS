@@ -3,8 +3,8 @@ import type {
   DashboardStats,
   Subject,
   CreateSubjectPayload,
+  UpdateSubjectPayload,
   Document,
-  PaginatedResponse,
 } from "@/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -79,6 +79,16 @@ export async function deleteSubject(id: string): Promise<ApiResponse<null>> {
   });
 }
 
+export async function updateSubject(
+  id: string,
+  payload: UpdateSubjectPayload
+): Promise<ApiResponse<Subject>> {
+  return request<ApiResponse<Subject>>(`/api/subjects/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 // ─── Documents ───────────────────────────────────────────────────────────────
 
 export async function fetchDocuments(
@@ -144,19 +154,4 @@ export async function deleteDocument(id: string): Promise<ApiResponse<null>> {
   });
 }
 
-// ─── Paginated Queries ──────────────────────────────────────────────────────
 
-export async function fetchPaginatedDocuments(
-  page: number,
-  pageSize: number,
-  subjectId?: string
-): Promise<PaginatedResponse<Document>> {
-  const params = new URLSearchParams({
-    page: page.toString(),
-    pageSize: pageSize.toString(),
-  });
-  if (subjectId) params.set("subjectId", subjectId);
-  return request<PaginatedResponse<Document>>(
-    `/api/documents?${params.toString()}`
-  );
-}
