@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
+
+# Supported answer modes
+AnswerMode = Literal["normal", "2-mark", "5-mark", "long-answer", "mcq", "summary"]
 
 
 class ConversationMessage(BaseModel):
@@ -15,7 +18,7 @@ class ConversationMessage(BaseModel):
 class RAGQueryRequest(BaseModel):
     """POST /api/rag-query body — matches frontend `ChatWindow` payload."""
     query: str = Field(..., min_length=1, max_length=2000)
-    mode: str = Field(
+    mode: AnswerMode = Field(
         default="normal",
         description="One of: normal, 2-mark, 5-mark, long-answer, mcq, summary",
     )

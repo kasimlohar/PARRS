@@ -15,6 +15,7 @@ from groq import AsyncGroq
 from app.config import settings
 from app.core.exceptions import LLMError
 from app.models.chat import Citation, ConversationMessage, RAGQueryResponse
+from app.services.prompts import ModeConfig, get_mode_config
 from app.services.retrieval import RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -38,43 +39,6 @@ def _get_groq() -> AsyncGroq:
     return _groq_client
 
 
-# ── System prompts per mode ──────────────────────────────────────────────────
-
-_SYSTEM_PROMPTS: dict[str, str] = {
-    "normal": (
-        "You are PARRS, an academic study assistant. Answer the student's question "
-        "with a clear, well-structured explanation based ONLY on the provided context. "
-        "Cite sources using [Doc: filename, p. N] format."
-    ),
-    "2-mark": (
-        "You are PARRS, an academic study assistant. Provide a brief, concise answer "
-        "suitable for a 2-mark exam question (2-4 sentences). Base your answer ONLY on "
-        "the provided context. Cite sources using [Doc: filename, p. N] format."
-    ),
-    "5-mark": (
-        "You are PARRS, an academic study assistant. Provide a structured medium-length "
-        "answer suitable for a 5-mark exam question. Use bullet points or numbered lists. "
-        "Base your answer ONLY on the provided context. Cite sources using [Doc: filename, p. N] format."
-    ),
-    "long-answer": (
-        "You are PARRS, an academic study assistant. Provide a thorough, well-structured "
-        "answer with headings, bullet points, and examples based ONLY on the provided context. "
-        "This should be suitable for a detailed exam answer (10+ marks). "
-        "Cite every claim using [Doc: filename, p. N] format."
-    ),
-    "mcq": (
-        "You are PARRS, an academic study assistant. Based ONLY on the provided context, "
-        "generate 5 multiple-choice questions with 4 options each. Mark the correct answer. "
-        "After all questions, provide an answer key with brief explanations."
-    ),
-    "summary": (
-        "You are PARRS, an academic study assistant. Summarize the provided context into "
-        "clear, structured notes suitable for exam revision. Use headings and bullet points. "
-        "Cite sources using [Doc: filename, p. N] format."
-    ),
-}
-
-
 def _build_context_block(chunks: list[RetrievedChunk]) -> str:
     """Build the context block that gets injected into the prompt."""
     parts: list[str] = []
@@ -93,8 +57,10 @@ def _build_messages(
     conversation_history: list[ConversationMessage],
 ) -> list[dict]:
     """Build the messages array for the LLM call."""
-    system_prompt = _SYSTEM_PROMPTS.get(mode, _SYSTEM_PROMPTS["normal"])
+    cfg = get_mode_config(mode)
     context_block = _build_context_block(chunks)
+
+    system_prompt = cfg.system_prompt
 
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
 
@@ -147,15 +113,16 @@ async def generate_answer(
     _provider = provider or settings.default_llm_provider
     _model = model or settings.default_llm_model
     history = conversation_history or []
+    cfg = get_mode_config(mode)
 
     messages = _build_messages(query, mode, chunks, history)
     start = time.perf_counter()
 
     try:
         if _provider == "gemini":
-            answer = await _generate_gemini(_model, messages)
+            answer = await _generate_gemini(_model, messages, cfg)
         elif _provider == "groq":
-            answer = await _generate_groq(_model, messages)
+            answer = await _generate_groq(_model, messages, cfg)
         else:
             raise ValueError(f"Unsupported LLM provider: {_provider}")
     except LLMError:
@@ -175,7 +142,7 @@ async def generate_answer(
     )
 
 
-async def _generate_gemini(model: str, messages: list[dict]) -> str:
+async def _generate_gemini(model: str, messages: list[dict], cfg: ModeConfig) -> str:
     """Run Gemini non-streaming generation in a thread."""
     client = _get_gemini()
     system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
@@ -187,21 +154,21 @@ async def _generate_gemini(model: str, messages: list[dict]) -> str:
         contents=gemini_contents,
         config=types.GenerateContentConfig(
             system_instruction=system_text,
-            temperature=0.3,
-            max_output_tokens=2048,
+            temperature=cfg.temperature,
+            max_output_tokens=cfg.max_output_tokens,
         ),
     )
     return resp.text or ""
 
 
-async def _generate_groq(model: str, messages: list[dict]) -> str:
+async def _generate_groq(model: str, messages: list[dict], cfg: ModeConfig) -> str:
     """Run Groq non-streaming generation."""
     client = _get_groq()
     resp = await client.chat.completions.create(
         model=model,
         messages=messages,  # type: ignore[arg-type]
-        temperature=0.3,
-        max_tokens=2048,
+        temperature=cfg.temperature,
+        max_tokens=cfg.max_output_tokens,
     )
     return resp.choices[0].message.content or ""
 
@@ -234,16 +201,17 @@ async def stream_answer(
     _provider = provider or settings.default_llm_provider
     _model = model or settings.default_llm_model
     history = conversation_history or []
+    cfg = get_mode_config(mode)
 
     messages = _build_messages(query, mode, chunks, history)
 
     try:
         if _provider == "gemini":
-            async for sse_line in _stream_gemini(_model, messages):
+            async for sse_line in _stream_gemini(_model, messages, cfg):
                 yield sse_line
 
         elif _provider == "groq":
-            async for sse_line in _stream_groq(_model, messages):
+            async for sse_line in _stream_groq(_model, messages, cfg):
                 yield sse_line
         else:
             raise ValueError(f"Unsupported LLM provider: {_provider}")
@@ -260,7 +228,7 @@ async def stream_answer(
     yield "data: [DONE]\n\n"
 
 
-async def _stream_gemini(model: str, messages: list[dict]) -> AsyncIterator[str]:
+async def _stream_gemini(model: str, messages: list[dict], cfg: ModeConfig) -> AsyncIterator[str]:
     """Stream from Gemini, properly offloading blocking iteration to threads."""
     client = _get_gemini()
     system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
@@ -273,8 +241,8 @@ async def _stream_gemini(model: str, messages: list[dict]) -> AsyncIterator[str]
             contents=gemini_contents,
             config=types.GenerateContentConfig(
                 system_instruction=system_text,
-                temperature=0.3,
-                max_output_tokens=2048,
+                temperature=cfg.temperature,
+                max_output_tokens=cfg.max_output_tokens,
             ),
         )
 
@@ -296,14 +264,14 @@ async def _stream_gemini(model: str, messages: list[dict]) -> AsyncIterator[str]
             yield f"data: {json.dumps({'token': chunk.text})}\n\n"
 
 
-async def _stream_groq(model: str, messages: list[dict]) -> AsyncIterator[str]:
+async def _stream_groq(model: str, messages: list[dict], cfg: ModeConfig) -> AsyncIterator[str]:
     """Stream from Groq (native async streaming)."""
     client = _get_groq()
     stream = await client.chat.completions.create(
         model=model,
         messages=messages,  # type: ignore[arg-type]
-        temperature=0.3,
-        max_tokens=2048,
+        temperature=cfg.temperature,
+        max_tokens=cfg.max_output_tokens,
         stream=True,
     )
     async for chunk in stream:
