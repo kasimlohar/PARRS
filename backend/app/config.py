@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     similarity_threshold: float = 0.65
     hybrid_vector_weight: float = 0.7
     hybrid_bm25_weight: float = 0.3
+    rrf_k: int = 60               # RRF smoothing constant (standard = 60)
+    context_expansion_window: int = 1  # adjacent chunks to fetch (0 = disabled)
 
     # ── Limits ────────────────────────────────────────────────────────────
     max_file_size_mb: int = 50
