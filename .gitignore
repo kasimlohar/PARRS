@@ -28,6 +28,9 @@ Thumbs.db
 venv/
 .venv/
 
+# Model caches
+.cache/
+
 # Debug logs
 npm-debug.log*
 yarn-debug.log*

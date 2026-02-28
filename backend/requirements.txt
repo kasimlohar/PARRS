@@ -17,6 +17,9 @@ groq==0.25.0
 # ── Embeddings / Tokenisation ────────────────────────────────────────────────
 tiktoken==0.9.0
 
+# ── Reranking (cross-encoder, ONNX-based, CPU-only) ─────────────────────────
+flashrank>=0.2.9
+
 # ── Document Processing ──────────────────────────────────────────────────────
 pdfplumber==0.11.6
 python-pptx==1.0.2

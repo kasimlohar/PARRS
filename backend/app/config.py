@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     rrf_k: int = 60               # RRF smoothing constant (standard = 60)
     context_expansion_window: int = 1  # adjacent chunks to fetch (0 = disabled)
 
+    # ── Reranker ──────────────────────────────────────────────────────────
+    reranker_enabled: bool = True
+    reranker_model: str = "ms-marco-MiniLM-L-12-v2"  # cross-encoder model
+    reranker_max_length: int = 512   # max token length for reranker input
+
     # ── Limits ────────────────────────────────────────────────────────────
     max_file_size_mb: int = 50
     max_documents_per_subject: int = 50

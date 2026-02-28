@@ -18,6 +18,7 @@ from app.config import settings
 from app.core.exceptions import RetrievalError
 from app.core.supabase import get_supabase_admin
 from app.services.embeddings import embed_query
+from app.services.reranker import rerank_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -139,14 +140,15 @@ async def hybrid_search(
             chunk_map[cid] = item
         bm25_rank_map[cid] = rank
 
-    # Sort by fused score
-    sorted_ids = sorted(rrf_scores, key=lambda c: rrf_scores[c], reverse=True)[:_rerank_n]
+    # Sort by fused score — take more candidates for reranking
+    rerank_pool_size = max(_rerank_n * 2, 10)  # 2x final count for reranker input
+    rrf_sorted_ids = sorted(rrf_scores, key=lambda c: rrf_scores[c], reverse=True)[:rerank_pool_size]
 
-    if not sorted_ids:
+    if not rrf_sorted_ids:
         return []
 
     # Log fusion diagnostics
-    for cid in sorted_ids:
+    for cid in rrf_sorted_ids:
         v_rank = vector_rank_map.get(cid, "-")
         b_rank = bm25_rank_map.get(cid, "-")
         logger.debug(
@@ -154,7 +156,18 @@ async def hybrid_search(
             cid[:8], rrf_scores[cid], v_rank, b_rank,
         )
 
-    # ── 4. Context expansion (fetch neighbor chunks) ─────────────────────
+    # ── 4. Cross-encoder reranking ───────────────────────────────────────
+    chunk_texts = {cid: chunk_map[cid]["content"] for cid in rrf_sorted_ids}
+    reranked = await rerank_chunks(
+        query=query,
+        chunk_ids=rrf_sorted_ids,
+        chunk_texts=chunk_texts,
+        top_n=_rerank_n,
+    )
+    sorted_ids = [cid for cid, _score in reranked]
+    reranker_scores = {cid: score for cid, score in reranked}
+
+    # ── 5. Context expansion (fetch neighbor chunks) ─────────────────────
     expanded_map: dict[str, dict] = {}
     if settings.context_expansion_window > 0:
         try:
@@ -172,7 +185,7 @@ async def hybrid_search(
         except Exception as exc:
             logger.warning("Context expansion failed (non-critical): %s", exc)
 
-    # ── 5. Fetch document names ───────────────────────────────────────────
+    # ── 6. Fetch document names ───────────────────────────────────────────
     all_chunks = {**chunk_map, **expanded_map}
     doc_ids = list({all_chunks[cid]["document_id"] for cid in list(sorted_ids) + list(expanded_map.keys())})
     try:
@@ -187,13 +200,14 @@ async def hybrid_search(
         logger.warning("Doc name lookup failed: %s", exc)
         doc_name_map = {}
 
-    # ── 6. Build result list (main chunks first, then expansions) ─────────
+    # ── 7. Build result list (main chunks first, then expansions) ─────────
     results: list[RetrievedChunk] = []
     seen_ids: set[str] = set()
 
-    # Primary ranked chunks
+    # Primary ranked chunks (use reranker score if available, else RRF score)
     for cid in sorted_ids:
         item = chunk_map[cid]
+        final_score = reranker_scores.get(cid, 0.0) or rrf_scores[cid]
         results.append(
             RetrievedChunk(
                 id=cid,
@@ -203,7 +217,7 @@ async def hybrid_search(
                 chunk_index=item.get("chunk_index", 0),
                 page_number=item.get("page_number"),
                 metadata=item.get("metadata", {}),
-                score=rrf_scores[cid],
+                score=final_score,
                 document_name=doc_name_map.get(item["document_id"], "Unknown"),
                 vector_rank=vector_rank_map.get(cid),
                 bm25_rank=bm25_rank_map.get(cid),
