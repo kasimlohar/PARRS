@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 import tiktoken
@@ -110,7 +109,12 @@ def chunk_pages(
                 if _overlap > 0:
                     tokens = _enc.encode(buffer)
                     overlap_text = _enc.decode(tokens[-_overlap:]) if len(tokens) > _overlap else buffer
-                    buffer = (overlap_text + " " + seg).strip()
+                    candidate_with_overlap = (overlap_text + " " + seg).strip()
+                    # If overlap+segment still exceeds chunk_size, drop overlap
+                    if _count_tokens(candidate_with_overlap) > _size:
+                        buffer = seg
+                    else:
+                        buffer = candidate_with_overlap
                 else:
                     buffer = seg
                 buffer_page = page_num

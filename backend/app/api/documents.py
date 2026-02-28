@@ -11,6 +11,7 @@ from app.core.supabase import get_supabase_admin
 from app.models.common import ApiResponse
 from app.models.documents import DocumentOut
 from app.services.ingestion import ingest_document
+from app.utils.text_extraction import ALLOWED_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,12 @@ async def upload_document(
     """Upload a document — triggers the full ingestion pipeline."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename is required")
+
+    # Early file-type gate — reject before reading the full body
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext not in ALLOWED_EXTENSIONS:
+        allowed = ", ".join(f".{e}" for e in sorted(ALLOWED_EXTENSIONS))
+        raise HTTPException(status_code=400, detail=f"Unsupported file type. Allowed: {allowed}")
 
     file_bytes = await file.read()
 

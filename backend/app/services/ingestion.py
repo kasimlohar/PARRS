@@ -6,13 +6,12 @@ upload → extract text → chunk → embed → store in Supabase.
 from __future__ import annotations
 
 import logging
-from uuid import UUID
 
 from app.config import settings
 from app.core.supabase import get_supabase_admin
 from app.core.exceptions import DocumentProcessingError, DuplicateDocumentError, FileTooLargeError
 from app.services.embeddings import embed_texts
-from app.utils.text_extraction import extract_text
+from app.utils.text_extraction import extract_text, is_supported_file, ALLOWED_EXTENSIONS
 from app.utils.chunking import chunk_pages
 from app.utils.hashing import sha256_hash
 
@@ -33,6 +32,11 @@ async def ingest_document(
     max_bytes = settings.max_file_size_mb * 1024 * 1024
     if len(file_bytes) > max_bytes:
         raise FileTooLargeError(settings.max_file_size_mb)
+
+    # ── 1b. Validate file type ────────────────────────────────────────────
+    if not is_supported_file(filename):
+        allowed = ", ".join(f".{e}" for e in sorted(ALLOWED_EXTENSIONS))
+        raise DocumentProcessingError(f"Unsupported file type. Allowed: {allowed}")
 
     # ── 2. Dedup by hash ──────────────────────────────────────────────────
     file_hash = sha256_hash(file_bytes)
@@ -74,6 +78,7 @@ async def ingest_document(
         pages = extract_text(file_bytes, filename)
     except Exception as exc:
         logger.error("Text extraction failed for %s: %s", filename, exc)
+        _cleanup_storage(sb, storage_path)
         # Still create the doc row but mark as failed
         doc = _insert_document(sb, user_id, subject_id, filename, storage_path, file_hash, len(file_bytes), None, "failed", str(exc))
         return doc
@@ -85,6 +90,7 @@ async def ingest_document(
     chunks = chunk_pages(page_tuples)
 
     if not chunks:
+        _cleanup_storage(sb, storage_path)
         doc = _insert_document(sb, user_id, subject_id, filename, storage_path, file_hash, len(file_bytes), page_count, "failed", "No extractable text found")
         return doc
 
@@ -93,6 +99,7 @@ async def ingest_document(
         embeddings = await embed_texts([c.text for c in chunks])
     except Exception as exc:
         logger.error("Embedding failed for %s: %s", filename, exc)
+        _cleanup_storage(sb, storage_path)
         doc = _insert_document(sb, user_id, subject_id, filename, storage_path, file_hash, len(file_bytes), page_count, "failed", str(exc))
         return doc
 
@@ -127,6 +134,14 @@ async def ingest_document(
 
     logger.info("Ingested %s: %d pages, %d chunks", filename, page_count, len(chunks))
     return doc
+
+
+def _cleanup_storage(sb, storage_path: str) -> None:
+    """Best-effort removal of an uploaded file from Supabase Storage."""
+    try:
+        sb.storage.from_("documents").remove([storage_path])
+    except Exception as exc:
+        logger.warning("Storage cleanup failed for %s: %s", storage_path, exc)
 
 
 def _insert_document(
