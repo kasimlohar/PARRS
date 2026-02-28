@@ -40,7 +40,6 @@ async def create_subject(body: SubjectCreate, user: AuthUser = Depends(get_curre
         .eq("user_id", user.id)
         .eq("name", body.name)
         .eq("semester", body.semester)
-        .maybe_single()
         .execute()
     )
     if existing.data:
@@ -69,7 +68,6 @@ async def delete_subject(subject_id: str, user: AuthUser = Depends(get_current_u
         .select("id")
         .eq("id", subject_id)
         .eq("user_id", user.id)
-        .maybe_single()
         .execute()
     )
     if not existing.data:

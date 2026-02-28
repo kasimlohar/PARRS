@@ -43,7 +43,6 @@ async def ingest_document(
         .select("id")
         .eq("user_id", user_id)
         .eq("file_hash", file_hash)
-        .maybe_single()
         .execute()
     )
     if existing.data:

@@ -67,14 +67,13 @@ async def delete_document(document_id: str, user: AuthUser = Depends(get_current
         .select("id, file_path")
         .eq("id", document_id)
         .eq("user_id", user.id)
-        .maybe_single()
         .execute()
     )
     if not existing.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
     # Delete from storage
-    file_path = existing.data.get("file_path", "")
+    file_path = existing.data[0].get("file_path", "")
     if file_path:
         try:
             sb.storage.from_("documents").remove([file_path])

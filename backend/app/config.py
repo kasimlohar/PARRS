@@ -28,22 +28,17 @@ class Settings(BaseSettings):
     supabase_service_role_key: str
     supabase_jwt_secret: str
 
-    # ── LLM ───────────────────────────────────────────────────────────────
-    groq_api_key: str = ""
-    openai_api_key: str = ""
-    default_llm_provider: str = "groq"  # "groq" | "openai" | "azure"
-    default_llm_model: str = "llama-3.3-70b-versatile"
+    # ── Gemini ────────────────────────────────────────────────────────────
+    gemini_api_key: str = ""
+    default_llm_provider: str = "gemini"  # "gemini" | "groq"
+    default_llm_model: str = "gemini-2.5-flash"
 
-    # ── Azure OpenAI ──────────────────────────────────────────────────────
-    azure_openai_api_key: str = ""
-    azure_openai_endpoint: str = ""
-    azure_openai_api_version: str = "2025-01-01-preview"
-    azure_openai_chat_deployment: str = "gpt-4o"
-    azure_openai_embedding_deployment: str = "text-embedding-3-small"
+    # ── Groq (fallback) ───────────────────────────────────────────────────
+    groq_api_key: str = ""
 
     # ── Embeddings ────────────────────────────────────────────────────────
-    embedding_provider: str = "azure"  # "openai" | "azure" | "local"
-    embedding_dimensions: int = 1536
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
 
     # ── RAG Tuning ────────────────────────────────────────────────────────
     chunk_size: int = 512          # tokens

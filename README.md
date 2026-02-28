@@ -31,7 +31,7 @@ Open [http://localhost:3000](http://localhost:3000)
 ```bash
 cd backend
 python -m venv .venv
-.venv\Scripts\activate
+.\venv\Scripts\python.exe -m
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```

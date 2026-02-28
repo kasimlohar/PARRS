@@ -7,8 +7,9 @@ import logging
 import time
 from typing import AsyncIterator, Optional
 
+from google import genai
+from google.genai import types
 from groq import AsyncGroq
-from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from app.config import settings
 from app.models.chat import Citation, ConversationMessage, RAGQueryResponse
@@ -17,9 +18,15 @@ from app.services.retrieval import RetrievedChunk
 logger = logging.getLogger(__name__)
 
 # ── Clients (lazy init) ──────────────────────────────────────────────────────
+_gemini_client: Optional[genai.Client] = None
 _groq_client: Optional[AsyncGroq] = None
-_openai_client: Optional[AsyncOpenAI] = None
-_azure_client: Optional[AsyncAzureOpenAI] = None
+
+
+def _get_gemini() -> genai.Client:
+    global _gemini_client
+    if _gemini_client is None:
+        _gemini_client = genai.Client(api_key=settings.gemini_api_key)
+    return _gemini_client
 
 
 def _get_groq() -> AsyncGroq:
@@ -27,24 +34,6 @@ def _get_groq() -> AsyncGroq:
     if _groq_client is None:
         _groq_client = AsyncGroq(api_key=settings.groq_api_key)
     return _groq_client
-
-
-def _get_openai() -> AsyncOpenAI:
-    global _openai_client
-    if _openai_client is None:
-        _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
-    return _openai_client
-
-
-def _get_azure() -> AsyncAzureOpenAI:
-    global _azure_client
-    if _azure_client is None:
-        _azure_client = AsyncAzureOpenAI(
-            api_key=settings.azure_openai_api_key,
-            api_version=settings.azure_openai_api_version,
-            azure_endpoint=settings.azure_openai_endpoint,
-        )
-    return _azure_client
 
 
 # ── System prompts per mode ──────────────────────────────────────────────────
@@ -150,10 +139,29 @@ async def generate_answer(
     history = conversation_history or []
 
     messages = _build_messages(query, mode, chunks, history)
-
     start = time.perf_counter()
 
-    if _provider == "groq":
+    if _provider == "gemini":
+        import asyncio
+        client = _get_gemini()
+        # Convert OpenAI-style messages to Gemini format
+        system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
+        gemini_contents = []
+        for msg in messages[1:]:
+            role = "user" if msg["role"] == "user" else "model"
+            gemini_contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
+        resp = await asyncio.to_thread(
+            client.models.generate_content,
+            model=_model,
+            contents=gemini_contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_text,
+                temperature=0.3,
+                max_output_tokens=2048,
+            ),
+        )
+        answer = resp.text or ""
+    elif _provider == "groq":
         client = _get_groq()
         resp = await client.chat.completions.create(
             model=_model,
@@ -161,26 +169,11 @@ async def generate_answer(
             temperature=0.3,
             max_tokens=2048,
         )
-    elif _provider == "azure":
-        client = _get_azure()
-        resp = await client.chat.completions.create(
-            model=settings.azure_openai_chat_deployment,
-            messages=messages,  # type: ignore[arg-type]
-            temperature=0.3,
-            max_tokens=2048,
-        )
+        answer = resp.choices[0].message.content or ""
     else:
-        client = _get_openai()
-        resp = await client.chat.completions.create(
-            model=_model,
-            messages=messages,  # type: ignore[arg-type]
-            temperature=0.3,
-            max_tokens=2048,
-        )
+        raise ValueError(f"Unsupported LLM provider: {_provider}")
 
     latency_ms = int((time.perf_counter() - start) * 1000)
-    answer = resp.choices[0].message.content or ""
-    tokens_used = resp.usage.total_tokens if resp.usage else 0
 
     return RAGQueryResponse(
         answer=answer,
@@ -211,7 +204,34 @@ async def stream_answer(
 
     messages = _build_messages(query, mode, chunks, history)
 
-    if _provider == "groq":
+    if _provider == "gemini":
+        import asyncio
+        client = _get_gemini()
+        # Convert OpenAI-style messages to Gemini format
+        system_text = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
+        gemini_contents = []
+        for msg in messages[1:]:
+            role = "user" if msg["role"] == "user" else "model"
+            gemini_contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
+
+        # Gemini streaming via sync iterator wrapped with asyncio
+        def _stream_sync():
+            return client.models.generate_content_stream(
+                model=_model,
+                contents=gemini_contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_text,
+                    temperature=0.3,
+                    max_output_tokens=2048,
+                ),
+            )
+
+        stream_iter = await asyncio.to_thread(_stream_sync)
+        for chunk in stream_iter:
+            if chunk.text:
+                yield f"data: {json.dumps({'token': chunk.text})}\n\n"
+
+    elif _provider == "groq":
         client = _get_groq()
         stream = await client.chat.completions.create(
             model=_model,
@@ -220,29 +240,12 @@ async def stream_answer(
             max_tokens=2048,
             stream=True,
         )
-    elif _provider == "azure":
-        client = _get_azure()
-        stream = await client.chat.completions.create(
-            model=settings.azure_openai_chat_deployment,
-            messages=messages,  # type: ignore[arg-type]
-            temperature=0.3,
-            max_tokens=2048,
-            stream=True,
-        )
+        async for chunk in stream:
+            delta = chunk.choices[0].delta
+            if delta.content:
+                yield f"data: {json.dumps({'token': delta.content})}\n\n"
     else:
-        client = _get_openai()
-        stream = await client.chat.completions.create(
-            model=_model,
-            messages=messages,  # type: ignore[arg-type]
-            temperature=0.3,
-            max_tokens=2048,
-            stream=True,
-        )
-
-    async for chunk in stream:
-        delta = chunk.choices[0].delta
-        if delta.content:
-            yield f"data: {json.dumps({'token': delta.content})}\n\n"
+        raise ValueError(f"Unsupported LLM provider: {_provider}")
 
     # Final event: send citations
     citations = [c.model_dump(by_alias=True) for c in _build_citations(chunks)]
