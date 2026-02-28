@@ -119,12 +119,28 @@ export async function uploadDocument(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(JSON.parse(xhr.responseText) as ApiResponse<Document>);
       } else {
-        reject(new Error(`Upload failed with status ${xhr.status}`));
+        // Parse backend error detail if available
+        let message = `Upload failed (${xhr.status})`;
+        try {
+          const body = JSON.parse(xhr.responseText);
+          if (body.detail) message = body.detail;
+          else if (body.message) message = body.message;
+        } catch {
+          // response wasn't JSON — use status text
+          if (xhr.statusText) message = `Upload failed: ${xhr.statusText}`;
+        }
+        reject(new Error(message));
       }
     });
 
-    xhr.addEventListener("error", () => reject(new Error("Upload failed")));
+    xhr.addEventListener("error", () => reject(new Error("Network error — could not reach server")));
     xhr.send(formData);
+  });
+}
+
+export async function deleteDocument(id: string): Promise<ApiResponse<null>> {
+  return request<ApiResponse<null>>(`/api/documents/${id}`, {
+    method: "DELETE",
   });
 }
 

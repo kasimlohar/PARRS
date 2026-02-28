@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useState, useRef } from "react";
-import { Upload, FileText, X, CheckCircle2, AlertCircle } from "lucide-react";
+import {
+  Upload,
+  FileText,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -124,12 +131,24 @@ export function FilePreviewList({ files, onRemove }: FilePreviewListProps) {
             <p className="truncate text-sm font-medium text-foreground">
               {f.file.name}
             </p>
-            <div className="flex items-center gap-2">
-              <Progress value={f.progress} className="h-1.5 flex-1" />
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {f.progress}%
-              </span>
-            </div>
+
+            {f.status === "processing" ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>Extracting, chunking &amp; embedding...</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Progress value={f.progress} className="h-1.5 flex-1" />
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {f.progress}%
+                </span>
+              </div>
+            )}
+
+            {f.status === "error" && f.error && (
+              <p className="truncate text-xs text-destructive">{f.error}</p>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -145,7 +164,7 @@ export function FilePreviewList({ files, onRemove }: FilePreviewListProps) {
               className="h-7 w-7"
               onClick={() => onRemove(index)}
               aria-label={`Remove ${f.file.name}`}
-              disabled={f.status === "uploading"}
+              disabled={f.status === "uploading" || f.status === "processing"}
             >
               <X className="h-3.5 w-3.5" />
             </Button>
