@@ -8,7 +8,7 @@ import time
 from typing import AsyncIterator, Optional
 
 from groq import AsyncGroq
-from openai import AsyncOpenAI
+from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from app.config import settings
 from app.models.chat import Citation, ConversationMessage, RAGQueryResponse
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 # ── Clients (lazy init) ──────────────────────────────────────────────────────
 _groq_client: Optional[AsyncGroq] = None
 _openai_client: Optional[AsyncOpenAI] = None
+_azure_client: Optional[AsyncAzureOpenAI] = None
 
 
 def _get_groq() -> AsyncGroq:
@@ -33,6 +34,17 @@ def _get_openai() -> AsyncOpenAI:
     if _openai_client is None:
         _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
     return _openai_client
+
+
+def _get_azure() -> AsyncAzureOpenAI:
+    global _azure_client
+    if _azure_client is None:
+        _azure_client = AsyncAzureOpenAI(
+            api_key=settings.azure_openai_api_key,
+            api_version=settings.azure_openai_api_version,
+            azure_endpoint=settings.azure_openai_endpoint,
+        )
+    return _azure_client
 
 
 # ── System prompts per mode ──────────────────────────────────────────────────
@@ -148,6 +160,14 @@ async def generate_answer(
             temperature=0.3,
             max_tokens=2048,
         )
+    elif _provider == "azure":
+        client = _get_azure()
+        resp = await client.chat.completions.create(
+            model=settings.azure_openai_chat_deployment,
+            messages=messages,  # type: ignore[arg-type]
+            temperature=0.3,
+            max_tokens=2048,
+        )
     else:
         client = _get_openai()
         resp = await client.chat.completions.create(
@@ -194,6 +214,15 @@ async def stream_answer(
         client = _get_groq()
         stream = await client.chat.completions.create(
             model=_model,
+            messages=messages,  # type: ignore[arg-type]
+            temperature=0.3,
+            max_tokens=2048,
+            stream=True,
+        )
+    elif _provider == "azure":
+        client = _get_azure()
+        stream = await client.chat.completions.create(
+            model=settings.azure_openai_chat_deployment,
             messages=messages,  # type: ignore[arg-type]
             temperature=0.3,
             max_tokens=2048,

@@ -1,24 +1,40 @@
-"""Embedding service — currently supports OpenAI text-embedding-3-small."""
+"""Embedding service — supports Azure OpenAI and OpenAI direct."""
 
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Optional, Union
 
-from openai import AsyncOpenAI
+from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-_openai_client: Optional[AsyncOpenAI] = None
+_embedding_client: Optional[Union[AsyncAzureOpenAI, AsyncOpenAI]] = None
 
 
-def _get_openai() -> AsyncOpenAI:
-    global _openai_client
-    if _openai_client is None:
-        _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
-    return _openai_client
+def _get_embedding_client() -> Union[AsyncAzureOpenAI, AsyncOpenAI]:
+    global _embedding_client
+    if _embedding_client is None:
+        if settings.embedding_provider == "azure":
+            _embedding_client = AsyncAzureOpenAI(
+                api_key=settings.azure_openai_api_key,
+                api_version=settings.azure_openai_api_version,
+                azure_endpoint=settings.azure_openai_endpoint,
+            )
+            logger.info("Embedding client: Azure OpenAI (%s)", settings.azure_openai_embedding_deployment)
+        else:
+            _embedding_client = AsyncOpenAI(api_key=settings.openai_api_key)
+            logger.info("Embedding client: OpenAI direct")
+    return _embedding_client
+
+
+def _get_embedding_model() -> str:
+    """Return the model/deployment name based on provider."""
+    if settings.embedding_provider == "azure":
+        return settings.azure_openai_embedding_deployment
+    return "text-embedding-3-small"
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:
@@ -29,9 +45,10 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
 
-    client = _get_openai()
+    client = _get_embedding_client()
+    model = _get_embedding_model()
 
-    # OpenAI allows up to 2048 inputs per call; batch if needed
+    # OpenAI / Azure allows up to 2048 inputs per call; batch if needed
     batch_size = 512
     all_embeddings: list[list[float]] = []
 
@@ -39,7 +56,7 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
         batch = texts[i : i + batch_size]
         resp = await client.embeddings.create(
             input=batch,
-            model=settings.openai_embedding_model,
+            model=model,
             dimensions=settings.embedding_dimensions,
         )
         for item in resp.data:
