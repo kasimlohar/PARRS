@@ -15,6 +15,7 @@ interface IncomingMessage {
 interface ChatRequestBody {
   messages: IncomingMessage[];
   mode?: AnswerMode;
+  subjectId?: string;
 }
 
 function extractTextFromMessage(msg: IncomingMessage): string {
@@ -29,7 +30,7 @@ function extractTextFromMessage(msg: IncomingMessage): string {
 
 export async function POST(req: Request): Promise<Response> {
   const body = (await req.json()) as ChatRequestBody;
-  const { messages, mode = "normal" } = body;
+  const { messages, mode = "normal", subjectId } = body;
 
   if (!messages || messages.length === 0) {
     return new Response("Messages are required", { status: 400 });
@@ -55,7 +56,12 @@ export async function POST(req: Request): Promise<Response> {
           ...(authHeader ? { Authorization: authHeader } : {}),
           Accept: "text/event-stream",
         },
-        body: JSON.stringify({ query, mode, conversationHistory }),
+        body: JSON.stringify({
+          query,
+          mode,
+          conversationHistory,
+          ...(subjectId ? { subject_id: subjectId } : {}),
+        }),
       });
 
       if (!backendResponse.ok) {

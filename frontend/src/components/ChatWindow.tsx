@@ -44,7 +44,11 @@ function parseCitations(content: string): {
   }
 }
 
-export function ChatWindow() {
+interface ChatWindowProps {
+  subjectId?: string | null;
+}
+
+export function ChatWindow({ subjectId }: ChatWindowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { getAccessToken } = useAuth();
 
@@ -76,7 +80,10 @@ export function ChatWindow() {
     void sendMessage({
       text: message,
     }, {
-      body: { mode },
+      body: {
+        mode,
+        subjectId: subjectId ?? undefined,
+      },
     });
   };
 
@@ -131,11 +138,11 @@ export function ChatWindow() {
 
           {error && (
             <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-center">
-              <p className="text-sm text-destructive">
-                Something went wrong. Please try again.
+              <p className="text-sm font-medium text-destructive">
+                Something went wrong
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {error.message}
+                {error.message || "Please try again."}
               </p>
             </div>
           )}
@@ -150,17 +157,32 @@ export function ChatWindow() {
 
 function EmptyState() {
   return (
-    <div className="flex flex-col items-center justify-center py-24 text-center">
+    <div className="flex flex-col items-center justify-center py-20 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted">
         <MessageSquare className="h-7 w-7 text-muted-foreground" />
       </div>
       <h3 className="mt-4 text-lg font-semibold text-foreground">
-        Start a Conversation
+        Ask Your Study Materials
       </h3>
-      <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-        Ask questions about your study materials. Choose an answer mode and get
-        exam-focused, source-cited responses.
+      <p className="mt-1 max-w-md text-sm text-muted-foreground">
+        Type a question below and get answers sourced from your uploaded
+        documents. Select an answer mode to get exam-format responses.
       </p>
+      <div className="mt-6 grid max-w-lg grid-cols-2 gap-2">
+        {[
+          "Explain normalization in DBMS",
+          "Give me 5-mark answer on OS scheduling",
+          "Generate MCQs on sorting algorithms",
+          "Summarize Unit 3 of CN",
+        ].map((q) => (
+          <div
+            key={q}
+            className="rounded-lg border border-border/50 bg-muted/30 px-3 py-2 text-left text-xs text-muted-foreground"
+          >
+            &ldquo;{q}&rdquo;
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

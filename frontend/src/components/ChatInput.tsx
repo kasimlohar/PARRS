@@ -3,7 +3,6 @@
 import { useState, useRef, useCallback } from "react";
 import { SendHorizontal, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -22,14 +21,18 @@ interface ChatInputProps {
 export function ChatInput({ onSend, isLoading }: ChatInputProps) {
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<AnswerMode>("normal");
-  const inputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const handleSubmit = useCallback(() => {
     const trimmed = input.trim();
     if (!trimmed || isLoading) return;
     onSend(trimmed, mode);
     setInput("");
-    inputRef.current?.focus();
+    // Reset textarea height
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.focus();
+    }
   }, [input, mode, isLoading, onSend]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -37,6 +40,14 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
       e.preventDefault();
       handleSubmit();
     }
+  };
+
+  const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    // Auto-resize textarea
+    const el = e.target;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   };
 
   return (
@@ -67,15 +78,16 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
         </div>
 
         {/* Input + Send */}
-        <div className="flex items-center gap-2">
-          <Input
-            ref={inputRef}
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={handleInput}
             onKeyDown={handleKeyDown}
             placeholder="Ask a question about your study materials..."
             disabled={isLoading}
-            className="flex-1 rounded-xl border-border/60 bg-background text-sm placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-primary/50"
+            rows={1}
+            className="flex-1 resize-none rounded-xl border border-border/60 bg-background px-4 py-2.5 text-sm placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-primary/50 disabled:opacity-50"
             aria-label="Chat message input"
           />
           <Button
@@ -92,6 +104,10 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
             )}
           </Button>
         </div>
+
+        <p className="text-center text-[10px] text-muted-foreground/50">
+          Answers are generated from your uploaded materials only. Shift+Enter for new line.
+        </p>
       </div>
     </div>
   );

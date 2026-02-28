@@ -54,7 +54,10 @@ export function CitationPanel({ citations }: CitationPanelProps) {
                     <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Page {citation.pageNumber} &middot; Relevance:{" "}
+                    {citation.pageNumber != null && citation.pageNumber > 0
+                      ? `Page ${citation.pageNumber} · `
+                      : ""}
+                    Relevance:{" "}
                     <span
                       className={cn(
                         "font-medium",
@@ -62,10 +65,14 @@ export function CitationPanel({ citations }: CitationPanelProps) {
                           ? "text-emerald-600"
                           : citation.similarityScore >= 0.6
                             ? "text-amber-600"
-                            : "text-muted-foreground"
+                            : citation.similarityScore >= 0.01
+                              ? "text-emerald-600"
+                              : "text-muted-foreground"
                       )}
                     >
-                      {(citation.similarityScore * 100).toFixed(1)}%
+                      {citation.similarityScore >= 0.1
+                        ? `${(citation.similarityScore * 100).toFixed(1)}%`
+                        : "High"}
                     </span>
                   </p>
                   {citation.chunkPreview && (
