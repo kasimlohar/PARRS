@@ -4,7 +4,7 @@
 
 -- Pure vector similarity search
 create or replace function public.match_chunks(
-    query_embedding vector(1536),
+    query_embedding vector(768),
     filter_user_id uuid,
     filter_subject_id uuid default null,
     match_count int default 10,

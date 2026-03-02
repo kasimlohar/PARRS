@@ -1,12 +1,13 @@
 """Unified CLI for retrieval & generation evaluation.
 
 Commands:
-  generate    — Create golden test set from existing chunks (uses Groq LLM)
-  evaluate    — Run retrieval pipeline against golden set, compute IR metrics
-  full        — Generate + evaluate in one step (retrieval only)
-  gen-answers — Run full RAG pipeline (retrieve + generate) on test queries
-  gen-eval    — LLM-as-judge groundedness scoring + hallucination rate audit
-  gen-full    — gen-answers + gen-eval in one step
+  generate      — Create golden test set from existing chunks (uses Groq LLM)
+  evaluate      — Run retrieval pipeline against golden set, compute IR metrics
+  full          — Generate + evaluate in one step (retrieval only)
+  gen-answers   — Run full RAG pipeline (retrieve + generate) on test queries
+  gen-eval      — LLM-as-judge groundedness scoring + hallucination rate audit
+  gen-eval-fast — Rule-based groundedness scoring (no API calls, instant)
+  gen-full      — gen-answers + gen-eval in one step
 
 Examples:
   cd backend
@@ -17,7 +18,7 @@ Examples:
 
   # Generation evaluation
   python -m eval.run_eval gen-answers --user-id <UUID> --max-queries 50
-  python -m eval.run_eval gen-eval
+  python -m eval.run_eval gen-eval-fast
   python -m eval.run_eval gen-full --user-id <UUID> --max-queries 50
 """
 
@@ -125,6 +126,16 @@ async def cmd_gen_eval(args: argparse.Namespace) -> None:
     )
 
 
+async def cmd_gen_eval_fast(args: argparse.Namespace) -> None:
+    """Rule-based generation evaluation (no API calls)."""
+    from eval.evaluate_generation import evaluate_generation
+
+    evaluate_generation(
+        answers_path=args.answers,
+        output_path=args.output,
+    )
+
+
 async def cmd_gen_full(args: argparse.Namespace) -> None:
     """Generate answers then evaluate them."""
     from eval.generate_answers import generate_answer_set
@@ -219,6 +230,12 @@ def main():
     ge.add_argument("--batch-delay", type=float, default=4.0)
     ge.add_argument("--judge", default="groq", choices=["groq", "gemini"], help="LLM judge provider")
     ge.set_defaults(func=cmd_gen_eval)
+
+    # ── gen-eval-fast (rule-based, no API) ────────────────────────────────
+    gef = subparsers.add_parser("gen-eval-fast", help="Rule-based groundedness scoring (instant, no API)")
+    gef.add_argument("--answers", default=DEFAULT_GEN_ANSWERS, help="Path to gen_answers.json")
+    gef.add_argument("--output", default=DEFAULT_GEN_EVAL_REPORT)
+    gef.set_defaults(func=cmd_gen_eval_fast)
 
     # ── gen-full ──────────────────────────────────────────────────────────
     gf = subparsers.add_parser("gen-full", help="Generate answers + judge them (end-to-end)")

@@ -8,7 +8,7 @@ create table if not exists public.chunks (
     user_id         uuid not null references public.users(id) on delete cascade,
     subject_id      uuid not null references public.subjects(id) on delete cascade,
     content         text not null,
-    embedding       vector(1536) not null,
+    embedding       vector(768) not null,
     chunk_index     int not null,
     page_number     int,
     token_count     int,
