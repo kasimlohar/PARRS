@@ -11,21 +11,35 @@ AnswerMode = Literal["normal", "2-mark", "5-mark", "long-answer", "mcq", "summar
 
 
 class ConversationMessage(BaseModel):
-    role: str  # "user" | "assistant"
-    content: str
+    role: Literal["user", "assistant"] = Field(
+        ..., description="Message role — must be 'user' or 'assistant'",
+    )
+    content: str = Field(
+        ..., min_length=1, max_length=5000,
+        description="Message content (max 5000 chars per turn)",
+    )
 
 
 class RAGQueryRequest(BaseModel):
     """POST /api/rag-query body — matches frontend `ChatWindow` payload."""
-    query: str = Field(..., min_length=1, max_length=2000)
+    query: str = Field(
+        ..., min_length=1, max_length=2000,
+        description="User query (1-2000 chars)",
+    )
     mode: AnswerMode = Field(
         default="normal",
         description="One of: normal, 2-mark, 5-mark, long-answer, mcq, summary",
     )
-    subject_id: Optional[str] = Field(default=None, description="Filter retrieval to subject")
+    subject_id: Optional[str] = Field(
+        default=None,
+        description="UUID of subject to scope retrieval",
+        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+    )
     conversation_history: list[ConversationMessage] = Field(
         default_factory=list,
         alias="conversationHistory",
+        max_length=20,
+        description="Prior conversation turns (max 20)",
     )
 
     model_config = {"populate_by_name": True}

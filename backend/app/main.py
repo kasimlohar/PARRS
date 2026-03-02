@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
@@ -14,9 +16,23 @@ from app.core.exceptions import (
     ParrsException,
     parrs_exception_handler,
     http_exception_handler,
+    validation_exception_handler,
     generic_exception_handler,
 )
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    RequestIdMiddleware,
+    SecurityHeadersMiddleware,
+)
+from app.core.rate_limit import RateLimitMiddleware
 from app.services.cache import init_cache, close_cache
+
+# ── Logging ───────────────────────────────────────────────────────────────────
+logging.basicConfig(
+    level=logging.DEBUG if settings.debug else logging.INFO,
+    format="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
 
 
 @asynccontextmanager
@@ -38,7 +54,16 @@ app = FastAPI(
     redoc_url="/redoc" if settings.debug else None,
 )
 
-# ── CORS ──────────────────────────────────────────────────────────────────────
+# ── Middleware (order matters — outermost first, innermost last) ──────────────
+# 1. Request ID + access logging (outermost — wraps everything)
+app.add_middleware(RequestIdMiddleware)
+# 2. Security headers
+app.add_middleware(SecurityHeadersMiddleware)
+# 3. Rate limiting
+app.add_middleware(RateLimitMiddleware)
+# 4. Body size limit
+app.add_middleware(BodySizeLimitMiddleware)
+# 5. CORS (innermost — runs closest to the route handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
@@ -50,6 +75,7 @@ app.add_middleware(
 # ── Exception handlers ────────────────────────────────────────────────────────
 app.add_exception_handler(ParrsException, parrs_exception_handler)  # type: ignore[arg-type]
 app.add_exception_handler(HTTPException, http_exception_handler)  # type: ignore[arg-type]
+app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
 app.add_exception_handler(Exception, generic_exception_handler)  # type: ignore[arg-type]
 
 # ── Routes ────────────────────────────────────────────────────────────────────

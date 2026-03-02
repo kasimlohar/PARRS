@@ -1,8 +1,9 @@
-"""Document endpoints — upload, list, delete."""
+"""Document endpoints — upload, list, delete with hardened validation."""
 
 from __future__ import annotations
 
 import logging
+import re
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
@@ -17,6 +18,19 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
+# UUID v4 pattern for path parameter validation
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+# Magic bytes for supported binary formats
+_MAGIC_BYTES: dict[str, list[bytes]] = {
+    "pdf":  [b"%PDF"],
+    "pptx": [b"PK\x03\x04", b"PK\x05\x06"],  # ZIP-based (Office Open XML)
+    "docx": [b"PK\x03\x04", b"PK\x05\x06"],  # ZIP-based (Office Open XML)
+}
+
+# Maximum filename length
+_MAX_FILENAME_LEN = 255
+
 
 @router.get("", response_model=ApiResponse[list[DocumentOut]])
 async def list_documents(
@@ -24,6 +38,10 @@ async def list_documents(
     user: AuthUser = Depends(get_current_user),
 ):
     """List documents, optionally filtered by subject."""
+    # Validate subjectId format if provided
+    if subjectId and not _UUID_RE.match(subjectId):
+        raise HTTPException(status_code=400, detail="Invalid subject ID format")
+
     sb = get_supabase_admin()
     query = sb.table("documents").select("*").eq("user_id", user.id)
     if subjectId:
@@ -42,16 +60,41 @@ async def upload_document(
     user: AuthUser = Depends(get_current_user),
 ):
     """Upload a document — triggers the full ingestion pipeline."""
+    # ── Validate subjectId format ─────────────────────────────────────────
+    if not _UUID_RE.match(subjectId):
+        raise HTTPException(status_code=400, detail="Invalid subject ID format")
+
+    # ── Validate filename ─────────────────────────────────────────────────
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename is required")
 
-    # Early file-type gate — reject before reading the full body
+    if len(file.filename) > _MAX_FILENAME_LEN:
+        raise HTTPException(status_code=400, detail=f"Filename too long (max {_MAX_FILENAME_LEN} chars)")
+
+    # Reject filenames with path traversal attempts
+    if ".." in file.filename or "/" in file.filename or "\\" in file.filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    # ── Validate extension ────────────────────────────────────────────────
     ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
     if ext not in ALLOWED_EXTENSIONS:
         allowed = ", ".join(f".{e}" for e in sorted(ALLOWED_EXTENSIONS))
         raise HTTPException(status_code=400, detail=f"Unsupported file type. Allowed: {allowed}")
 
+    # ── Read and validate file content ────────────────────────────────────
     file_bytes = await file.read()
+
+    if len(file_bytes) == 0:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    # Magic-byte validation for binary formats
+    expected_magic = _MAGIC_BYTES.get(ext)
+    if expected_magic:
+        if not any(file_bytes[:len(m)] == m for m in expected_magic):
+            raise HTTPException(
+                status_code=400,
+                detail=f"File content does not match .{ext} format — possible wrong extension or corrupted file",
+            )
 
     doc_dict = await ingest_document(
         file_bytes=file_bytes,
@@ -67,6 +110,9 @@ async def upload_document(
 @router.delete("/{document_id}", response_model=ApiResponse)
 async def delete_document(document_id: str, user: AuthUser = Depends(get_current_user)):
     """Delete a document and its chunks (cascade)."""
+    if not _UUID_RE.match(document_id):
+        raise HTTPException(status_code=400, detail="Invalid document ID format")
+
     sb = get_supabase_admin()
 
     existing = (

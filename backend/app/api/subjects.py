@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.security import AuthUser, get_current_user
@@ -10,6 +12,8 @@ from app.models.common import ApiResponse
 from app.models.subjects import SubjectCreate, SubjectOut, SubjectUpdate
 
 router = APIRouter(prefix="/subjects", tags=["Subjects"])
+
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
 @router.get("", response_model=ApiResponse[list[SubjectOut]])
@@ -64,6 +68,9 @@ async def update_subject(
     user: AuthUser = Depends(get_current_user),
 ):
     """Update a subject's name and/or semester."""
+    if not _UUID_RE.match(subject_id):
+        raise HTTPException(status_code=400, detail="Invalid subject ID format")
+
     sb = get_supabase_admin()
 
     # Verify ownership
@@ -121,6 +128,9 @@ async def update_subject(
 @router.delete("/{subject_id}", response_model=ApiResponse)
 async def delete_subject(subject_id: str, user: AuthUser = Depends(get_current_user)):
     """Delete a subject and all associated documents/chunks (cascade)."""
+    if not _UUID_RE.match(subject_id):
+        raise HTTPException(status_code=400, detail="Invalid subject ID format")
+
     sb = get_supabase_admin()
 
     # Verify ownership
