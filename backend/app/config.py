@@ -61,5 +61,14 @@ class Settings(BaseSettings):
     max_documents_per_subject: int = 50
     rate_limit_per_minute: int = 60
 
+    # ── Cache ─────────────────────────────────────────────────────────────
+    cache_enabled: bool = True
+    cache_backend: str = "redis"            # "redis" | "memory"
+    redis_url: str = "redis://localhost:6379/0"
+    cache_ttl_embeddings: int = 3600        # 1 hour (deterministic, per PRD)
+    cache_ttl_retrieval: int = 120          # 2 min — accounts for new uploads
+    cache_ttl_generation: int = 300         # 5 min — LLM answers
+    cache_max_memory_entries: int = 10000   # for in-memory LRU fallback
+
 
 settings = Settings()  # type: ignore[call-arg]

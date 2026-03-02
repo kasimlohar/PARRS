@@ -10,6 +10,7 @@ import logging
 from app.config import settings
 from app.core.supabase import get_supabase_admin
 from app.core.exceptions import DocumentProcessingError, DuplicateDocumentError, FileTooLargeError
+from app.services.cache import cache_invalidate_prefix
 from app.services.embeddings import embed_texts
 from app.utils.text_extraction import extract_text, is_supported_file, ALLOWED_EXTENSIONS
 from app.utils.chunking import chunk_pages
@@ -133,6 +134,11 @@ async def ingest_document(
         sb.table("chunks").insert(batch).execute()
 
     logger.info("Ingested %s: %d pages, %d chunks", filename, page_count, len(chunks))
+
+    # Invalidate retrieval & generation cache for this user (new chunks available)
+    await cache_invalidate_prefix(f"ret:{user_id[:8]}:")
+    await cache_invalidate_prefix(f"gen:")
+
     return doc
 
 

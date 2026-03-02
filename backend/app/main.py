@@ -16,14 +16,17 @@ from app.core.exceptions import (
     http_exception_handler,
     generic_exception_handler,
 )
+from app.services.cache import init_cache, close_cache
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Startup and shutdown hooks."""
-    # Startup — initialise shared resources if needed
+    # Startup — initialise shared resources
+    await init_cache()
     yield
     # Shutdown — cleanup
+    await close_cache()
 
 
 app = FastAPI(

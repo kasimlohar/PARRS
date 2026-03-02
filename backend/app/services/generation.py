@@ -15,6 +15,7 @@ from groq import AsyncGroq
 from app.config import settings
 from app.core.exceptions import LLMError
 from app.models.chat import Citation, ConversationMessage, RAGQueryResponse
+from app.services.cache import get_cached_generation, set_cached_generation
 from app.services.prompts import ModeConfig, get_mode_config
 from app.services.retrieval import RetrievedChunk
 
@@ -109,11 +110,25 @@ async def generate_answer(
     provider: str | None = None,
     model: str | None = None,
 ) -> RAGQueryResponse:
-    """Generate a complete (non-streaming) answer."""
+    """Generate a complete (non-streaming) answer.  Cached when no history."""
     _provider = provider or settings.default_llm_provider
     _model = model or settings.default_llm_model
     history = conversation_history or []
     cfg = get_mode_config(mode)
+
+    # ── Cache lookup (skip if conversation history — context-dependent) ───
+    chunk_ids = [c.id for c in chunks]
+    if not history:
+        cached = await get_cached_generation(query, mode, chunk_ids, _provider, _model)
+        if cached is not None:
+            logger.info("Generation cache HIT for query=%s mode=%s", query[:40], mode)
+            return RAGQueryResponse(
+                answer=cached["answer"],
+                citations=[Citation(**c) for c in cached["citations"]],
+                mode=cached["mode"],
+                modelUsed=cached["modelUsed"],
+                latencyMs=0,  # cached — no latency
+            )
 
     messages = _build_messages(query, mode, chunks, history)
     start = time.perf_counter()
@@ -133,13 +148,25 @@ async def generate_answer(
 
     latency_ms = int((time.perf_counter() - start) * 1000)
 
-    return RAGQueryResponse(
+    response = RAGQueryResponse(
         answer=answer,
         citations=_build_citations(chunks),
         mode=mode,
         modelUsed=_model,
         latencyMs=latency_ms,
     )
+
+    # ── Cache the response (only when no history) ─────────────────────────
+    if not history:
+        cache_payload = {
+            "answer": response.answer,
+            "citations": [c.model_dump(by_alias=True) for c in response.citations],
+            "mode": response.mode,
+            "modelUsed": response.model_used,
+        }
+        await set_cached_generation(query, mode, chunk_ids, _provider, _model, cache_payload)
+
+    return response
 
 
 async def _generate_gemini(model: str, messages: list[dict], cfg: ModeConfig) -> str:

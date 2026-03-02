@@ -1,4 +1,4 @@
-"""Embedding service — uses Google Gemini gemini-embedding-001 with rate-limit handling."""
+"""Embedding service — uses Google Gemini gemini-embedding-001 with rate-limit handling and caching."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from google.genai import types
 from google.genai.errors import ClientError
 
 from app.config import settings
+from app.services.cache import get_cached_embedding, set_cached_embedding
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,8 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
     """Generate embeddings for a batch of texts.
 
     Handles Gemini free-tier rate limits with small batches, delays,
-    and exponential backoff on 429 errors.
+    and exponential backoff on 429 errors.  Individual text embeddings
+    are cached to avoid redundant API calls.
     """
     if not texts:
         return []
@@ -82,11 +84,32 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
     client = _get_client()
     model = settings.embedding_model
     dims = settings.embedding_dimensions
-    all_embeddings: list[list[float]] = []
-    total_batches = (len(texts) + _BATCH_SIZE - 1) // _BATCH_SIZE
+    all_embeddings: list[list[float] | None] = [None] * len(texts)
 
-    for batch_num, i in enumerate(range(0, len(texts), _BATCH_SIZE)):
-        batch = texts[i : i + _BATCH_SIZE]
+    # ── Check cache for each text ──────────────────────────────────────
+    uncached_indices: list[int] = []
+    cache_hits = 0
+    for idx, text in enumerate(texts):
+        cached = await get_cached_embedding(text)
+        if cached is not None:
+            all_embeddings[idx] = cached
+            cache_hits += 1
+        else:
+            uncached_indices.append(idx)
+
+    if cache_hits:
+        logger.info("Embedding cache: %d/%d hits", cache_hits, len(texts))
+
+    if not uncached_indices:
+        return all_embeddings  # type: ignore[return-value]
+
+    # ── Embed only uncached texts ──────────────────────────────────────
+    uncached_texts = [texts[i] for i in uncached_indices]
+    total_batches = (len(uncached_texts) + _BATCH_SIZE - 1) // _BATCH_SIZE
+
+    batch_results: list[list[float]] = []
+    for batch_num, i in enumerate(range(0, len(uncached_texts), _BATCH_SIZE)):
+        batch = uncached_texts[i : i + _BATCH_SIZE]
 
         if batch_num > 0:
             # Pace requests to stay under 15 RPM
@@ -94,9 +117,15 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
 
         logger.info("Embedding batch %d/%d (%d texts)", batch_num + 1, total_batches, len(batch))
         embeddings = await _embed_batch_with_retry(client, model, batch, dims)
-        all_embeddings.extend(embeddings)
+        batch_results.extend(embeddings)
 
-    return all_embeddings
+    # ── Write results back + populate cache ────────────────────────────
+    for pos, orig_idx in enumerate(uncached_indices):
+        vec = batch_results[pos]
+        all_embeddings[orig_idx] = vec
+        await set_cached_embedding(texts[orig_idx], vec)
+
+    return all_embeddings  # type: ignore[return-value]
 
 
 async def embed_query(text: str) -> list[float]:

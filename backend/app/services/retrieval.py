@@ -17,6 +17,7 @@ from typing import Optional
 from app.config import settings
 from app.core.exceptions import RetrievalError
 from app.core.supabase import get_supabase_admin
+from app.services.cache import get_cached_retrieval, set_cached_retrieval
 from app.services.embeddings import embed_query
 from app.services.reranker import rerank_chunks
 
@@ -62,6 +63,12 @@ async def hybrid_search(
     _top_k = top_k or settings.retrieval_top_k
     _rerank_n = rerank_n or settings.rerank_top_n
     sb = get_supabase_admin()
+
+    # ── 0. Check retrieval cache ──────────────────────────────────────────
+    cached = await get_cached_retrieval(query, user_id, subject_id, _top_k)
+    if cached is not None:
+        logger.info("Retrieval cache HIT (%d chunks)", len(cached))
+        return [RetrievedChunk(**c) for c in cached]
 
     # ── 1. Vector search (independent — failure doesn't kill BM25) ────────
     vector_results: list[dict] = []
@@ -250,4 +257,25 @@ async def hybrid_search(
         "Hybrid search complete: %d primary + %d expanded = %d total chunks",
         len(sorted_ids), len(results) - len(sorted_ids), len(results),
     )
+
+    # ── 8. Cache results ──────────────────────────────────────────────────
+    if results:
+        serializable = [
+            {
+                "id": c.id,
+                "document_id": c.document_id,
+                "subject_id": c.subject_id,
+                "content": c.content,
+                "chunk_index": c.chunk_index,
+                "page_number": c.page_number,
+                "metadata": c.metadata,
+                "score": c.score,
+                "document_name": c.document_name,
+                "vector_rank": c.vector_rank,
+                "bm25_rank": c.bm25_rank,
+            }
+            for c in results
+        ]
+        await set_cached_retrieval(query, user_id, subject_id, _top_k, serializable)
+
     return results
