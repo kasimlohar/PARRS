@@ -1,3 +1,5 @@
 # Eval artifacts (regenerated per run)
 golden_set.json
 eval_report.json
+gen_answers.json
+gen_eval_report.json

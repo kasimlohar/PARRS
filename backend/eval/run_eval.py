@@ -1,20 +1,24 @@
-"""Unified CLI for retrieval evaluation.
+"""Unified CLI for retrieval & generation evaluation.
 
 Commands:
-  generate   — Create golden test set from existing chunks (uses Groq LLM)
-  evaluate   — Run retrieval pipeline against golden set, compute IR metrics
-  full       — Generate + evaluate in one step
+  generate    — Create golden test set from existing chunks (uses Groq LLM)
+  evaluate    — Run retrieval pipeline against golden set, compute IR metrics
+  full        — Generate + evaluate in one step (retrieval only)
+  gen-answers — Run full RAG pipeline (retrieve + generate) on test queries
+  gen-eval    — LLM-as-judge groundedness scoring + hallucination rate audit
+  gen-full    — gen-answers + gen-eval in one step
 
 Examples:
-  # Generate golden set
   cd backend
-  python -m eval.run_eval generate --user-id <UUID>
 
-  # Run evaluation
+  # Retrieval evaluation
+  python -m eval.run_eval generate --user-id <UUID>
   python -m eval.run_eval evaluate --user-id <UUID>
 
-  # Full pipeline
-  python -m eval.run_eval full --user-id <UUID> --subject-id <UUID>
+  # Generation evaluation
+  python -m eval.run_eval gen-answers --user-id <UUID> --max-queries 50
+  python -m eval.run_eval gen-eval
+  python -m eval.run_eval gen-full --user-id <UUID> --max-queries 50
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 DEFAULT_GOLDEN_SET = str(Path(__file__).parent / "golden_set.json")
 DEFAULT_REPORT = str(Path(__file__).parent / "eval_report.json")
+DEFAULT_GEN_ANSWERS = str(Path(__file__).parent / "gen_answers.json")
+DEFAULT_GEN_EVAL_REPORT = str(Path(__file__).parent / "gen_eval_report.json")
 
 
 async def cmd_generate(args: argparse.Namespace) -> None:
@@ -91,6 +97,68 @@ async def cmd_full(args: argparse.Namespace) -> None:
     )
 
 
+async def cmd_gen_answers(args: argparse.Namespace) -> None:
+    """Generate answers for golden-set queries using full RAG pipeline."""
+    from eval.generate_answers import generate_answer_set
+
+    await generate_answer_set(
+        user_id=args.user_id,
+        golden_set_path=args.golden_set,
+        output_path=args.output,
+        max_queries=args.max_queries,
+        batch_delay=args.batch_delay,
+        mode=args.mode,
+        provider=args.provider,
+    )
+
+
+async def cmd_gen_eval(args: argparse.Namespace) -> None:
+    """Run LLM-as-judge on generated answers."""
+    from eval.generation_eval import run_generation_eval
+
+    await run_generation_eval(
+        answers_path=args.answers,
+        output_path=args.output,
+        max_queries=args.max_queries,
+        batch_delay=args.batch_delay,
+        judge_provider=args.judge,
+    )
+
+
+async def cmd_gen_full(args: argparse.Namespace) -> None:
+    """Generate answers then evaluate them."""
+    from eval.generate_answers import generate_answer_set
+    from eval.generation_eval import run_generation_eval
+
+    answers_path = args.answers or DEFAULT_GEN_ANSWERS
+
+    print("\n" + "=" * 60)
+    print("STEP 1: GENERATE ANSWERS (RAG pipeline)")
+    print("=" * 60 + "\n")
+
+    await generate_answer_set(
+        user_id=args.user_id,
+        golden_set_path=args.golden_set,
+        output_path=answers_path,
+        max_queries=args.max_queries,
+        batch_delay=args.batch_delay,
+        mode=args.mode,
+        provider=args.provider,
+    )
+
+    print("\n" + "=" * 60)
+    print("STEP 2: LLM-AS-JUDGE EVALUATION")
+    print("=" * 60 + "\n")
+
+    await run_generation_eval(
+        answers_path=answers_path,
+        output_path=args.output or DEFAULT_GEN_EVAL_REPORT,
+        max_queries=args.max_queries,
+        batch_delay=args.batch_delay,
+        judge_provider=args.judge,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="eval",
@@ -131,6 +199,39 @@ def main():
     full.add_argument("--batch-delay", type=float, default=1.0)
     full.add_argument("--max-queries", type=int, default=None)
     full.set_defaults(func=cmd_full)
+
+    # ── gen-answers ───────────────────────────────────────────────────────
+    ga = subparsers.add_parser("gen-answers", help="Generate answers via full RAG pipeline")
+    ga.add_argument("--user-id", required=True)
+    ga.add_argument("--golden-set", default=DEFAULT_GOLDEN_SET)
+    ga.add_argument("--output", default=DEFAULT_GEN_ANSWERS)
+    ga.add_argument("--max-queries", type=int, default=None)
+    ga.add_argument("--batch-delay", type=float, default=4.0)
+    ga.add_argument("--mode", default="normal", help="Answer mode (normal, 2-mark, 5-mark, etc.)")
+    ga.add_argument("--provider", default="groq", choices=["groq", "gemini"], help="LLM provider for generation")
+    ga.set_defaults(func=cmd_gen_answers)
+
+    # ── gen-eval ──────────────────────────────────────────────────────────
+    ge = subparsers.add_parser("gen-eval", help="LLM-as-judge groundedness + hallucination audit")
+    ge.add_argument("--answers", default=DEFAULT_GEN_ANSWERS, help="Path to gen_answers.json")
+    ge.add_argument("--output", default=DEFAULT_GEN_EVAL_REPORT)
+    ge.add_argument("--max-queries", type=int, default=None)
+    ge.add_argument("--batch-delay", type=float, default=4.0)
+    ge.add_argument("--judge", default="groq", choices=["groq", "gemini"], help="LLM judge provider")
+    ge.set_defaults(func=cmd_gen_eval)
+
+    # ── gen-full ──────────────────────────────────────────────────────────
+    gf = subparsers.add_parser("gen-full", help="Generate answers + judge them (end-to-end)")
+    gf.add_argument("--user-id", required=True)
+    gf.add_argument("--golden-set", default=DEFAULT_GOLDEN_SET)
+    gf.add_argument("--answers", default=DEFAULT_GEN_ANSWERS)
+    gf.add_argument("--output", default=DEFAULT_GEN_EVAL_REPORT)
+    gf.add_argument("--max-queries", type=int, default=None)
+    gf.add_argument("--batch-delay", type=float, default=4.0)
+    gf.add_argument("--mode", default="normal", help="Answer mode")
+    gf.add_argument("--provider", default="groq", choices=["groq", "gemini"], help="LLM provider for generation")
+    gf.add_argument("--judge", default="groq", choices=["groq", "gemini"], help="LLM judge provider")
+    gf.set_defaults(func=cmd_gen_full)
 
     args = parser.parse_args()
     asyncio.run(args.func(args))
