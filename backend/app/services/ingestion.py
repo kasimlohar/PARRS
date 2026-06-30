@@ -69,7 +69,7 @@ async def ingest_document(
     # ── 4. Upload to Supabase Storage ─────────────────────────────────────
     storage_path = f"{user_id}/{subject_id}/{file_hash}_{filename}"
     try:
-        sb.storage.from_("documents").upload(storage_path, file_bytes)
+        sb.storage.from_("documents").upload(storage_path, file_bytes, {"x-upsert": "true"})
     except Exception as exc:
         logger.error("Storage upload failed: %s", exc)
         raise DocumentProcessingError(f"Storage upload failed: {exc}")
