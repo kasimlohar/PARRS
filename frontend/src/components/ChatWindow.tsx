@@ -31,17 +31,37 @@ function parseCitations(content: string): {
 } {
   const delimiter = "<!-- CITATIONS -->";
   const idx = content.indexOf(delimiter);
-  if (idx === -1) return { text: content, citations: [] };
 
-  const text = content.substring(0, idx).trim();
-  const jsonStr = content.substring(idx + delimiter.length).trim();
-
-  try {
-    const citations = JSON.parse(jsonStr) as Citation[];
-    return { text, citations };
-  } catch {
-    return { text: content, citations: [] };
+  if (idx !== -1) {
+    const text = content.substring(0, idx).trim();
+    const jsonStr = content.substring(idx + delimiter.length).trim();
+    try {
+      const citations = JSON.parse(jsonStr) as Citation[];
+      return { text, citations };
+    } catch {
+      return { text, citations: [] };
+    }
   }
+
+  // Fallback: if the delimiter is missing (e.g. transport processing quirk),
+  // try to extract trailing JSON citations block with a regex
+  const jsonMatch = content.match(
+    /\n\s*\{("citations"\s*:)\s*\[/,
+  );
+  if (jsonMatch?.index != null) {
+    const before = content.slice(0, jsonMatch.index).trim();
+    const tail = content.slice(jsonMatch.index).trim();
+    try {
+      const parsed = JSON.parse(tail) as { citations?: Citation[] };
+      if (Array.isArray(parsed.citations)) {
+        return { text: before, citations: parsed.citations };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return { text: content, citations: [] };
 }
 
 interface ChatWindowProps {
